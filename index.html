@@ -18,7 +18,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-  window.RC_VERSION = '2.2.4';   // subir esto en cada versión nueva
+  window.RC_VERSION = '2.2.6';   // subir esto en cada versión nueva
   // Conexión a tu base de datos Supabase (tablero-rc)
   window.RC_SUPABASE_URL  = 'https://sdzybsyxyfbyrynhumig.supabase.co';
   window.RC_SUPABASE_ANON = 'sb_publishable_ycU09SDH1kMB5PqnfzkguQ_TIVFvmw-';
@@ -175,6 +175,10 @@ input,select,textarea{font-family:inherit}
 .cob-tot div{display:flex;flex-direction:column;gap:2px}
 .cob-tot b{font-size:20px;font-weight:500}
 .cob-tot span{font-size:9.5px;letter-spacing:1.1px;text-transform:uppercase;color:var(--faint)}
+.cob-tot .ct-f{cursor:pointer;padding:4px 8px;margin:-4px -8px;border:1px solid transparent;border-radius:8px;transition:border-color .15s,background .15s}
+.cob-tot .ct-f:hover{background:rgba(255,255,255,.05)}
+.cob-tot .ct-f.on{border-color:var(--line-strong);background:rgba(255,255,255,.06)}
+.cob-tot .ct-f.on span{color:var(--dim)}
 .cob-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
 .cob-tbl th{font-family:'IBM Plex Mono',monospace;font-size:9.5px;letter-spacing:1px;text-transform:uppercase;color:var(--faint);font-weight:400;text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}
 .cob-tbl th:first-child,.cob-tbl td:first-child{text-align:left}
@@ -185,6 +189,17 @@ input,select,textarea{font-family:inherit}
 .cob-tbl .mono{font-family:'IBM Plex Mono',monospace}
 .cob-tbl .falta{color:var(--p2,#c99148);font-weight:500}
 .cob-tbl tr.sin-ant .falta{color:var(--p1,#c0574a)}
+.cob-orden{display:flex;justify-content:flex-end;align-items:center;gap:4px;margin:-6px 0 6px;font-family:'IBM Plex Mono',monospace;font-size:9.5px;letter-spacing:1px;text-transform:uppercase;color:var(--faint)}
+.cob-orden button{font:inherit;letter-spacing:inherit;text-transform:inherit;color:var(--faint);background:none;border:1px solid transparent;border-radius:7px;padding:3px 8px;cursor:pointer}
+.cob-orden button:hover{color:var(--dim);background:rgba(255,255,255,.05)}
+.cob-orden button.on{color:var(--text,#e8e2d6);border-color:var(--line-strong);background:rgba(255,255,255,.06)}
+.cob-tbl tbody tr.cob-grp{cursor:default}
+.cob-tbl tbody tr.cob-grp td{background:rgba(255,255,255,.035);padding-top:12px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:var(--dim);border-bottom:1px solid var(--line-strong)}
+.cob-tbl tbody tr.cob-grp td:first-child{font-family:inherit;font-size:13px;font-weight:600;color:var(--text,#e8e2d6);letter-spacing:.2px}
+.cob-tbl tbody tr.cob-grp td:first-child small{font-weight:400;font-size:10.5px;color:var(--faint);margin-left:6px;font-family:'IBM Plex Mono',monospace}
+.cob-tbl tbody tr.cob-grp .falta{font-weight:600}
+.cob-tbl tbody tr.cob-grp:hover td{background:rgba(255,255,255,.035)}
+.cob-tbl tbody tr.en-grp td:first-child{padding-left:20px}
 .cob-tbl .sub{display:block;font-size:10.5px;color:var(--faint);margin-top:2px;font-family:'IBM Plex Mono',monospace}
 .cob-tbl tfoot td{border-bottom:none;font-family:'IBM Plex Mono',monospace;font-weight:500;padding-top:10px}
 .cob-bar{height:3px;border-radius:2px;background:var(--line);margin-top:5px;overflow:hidden}
@@ -1906,8 +1921,10 @@ function renderPlataBar(){
     (()=>{ const ch=chip('pc-cobrar pc-click', clp(porCobrar), 'por cobrar ›',
       'Clic: quién te debe cuánto, proyecto por proyecto');
       ch.addEventListener('click',()=>openResumenCobrar(a)); return ch; })(),
-    chip('pc-riesgo', clp(sinAnticipoMonto), sinAnticipo+' sin anticipo',
-      'Proyectos aprobados donde todavía no te pagan nada'),
+    (()=>{ const ch=chip('pc-riesgo'+(sinAnticipo?' pc-click':''), clp(sinAnticipoMonto),
+      sinAnticipo+' sin anticipo'+(sinAnticipo?' ›':''),
+      'Proyectos aprobados donde todavía no te pagan nada'+(sinAnticipo?' · Clic: ver cuáles':''));
+      if(sinAnticipo) ch.addEventListener('click',()=>openResumenCobrar(a,true)); return ch; })(),
     /* Antes aqui iba lo cobrado. Lo que de verdad sirve de un vistazo es
        cuanto suman los proyectos aprobados; lo cobrado queda en el titulo
        flotante y en Finanzas. */
@@ -1917,8 +1934,40 @@ function renderPlataBar(){
   );
 }
 
-/* ===== Resumen de lo que me deben: todos los proyectos en una sola vista ===== */
-function openResumenCobrar(a){
+/* ===== Arquitecto (oficina) de un proyecto del tablero =====
+   Busca, en orden: el estudio escrito en el proyecto (col.cliente), el cliente
+   del presupuesto con el mismo nombre, el de un presupuesto con el mismo número
+   de proyecto (2613…), el de un presupuesto cuyo nombre es el comienzo del
+   nombre del proyecto («Casa SG» → «Casa SG Particular Arquitectos»), y por
+   último lo que diga el propio nombre («… Mundi Arquitectos»). Si nada calza,
+   devuelve '' (no se inventa). */
+function arquitectoDeCol(c){
+  const t=s=>(s||'').trim();
+  if(t(c.cliente)) return t(c.cliente);
+  const nombre=c.name||'', nN=normTxt(nombre).trim();
+  const ps=(data.presupuestos||[]).filter(p=>t(p.cliente) && p.nombre);
+  const unico=l=>{ const ks=new Set(l.map(p=>oficinaKey(p.cliente))); return ks.size===1 ? t(l[0].cliente) : ''; };
+  let l=ps.filter(p=>normTxt(p.nombre).trim()===nN);
+  if(l.length && unico(l)) return unico(l);
+  const cods=nombre.match(/\b2\d{3}\b/g)||[];
+  if(cods.length){
+    l=ps.filter(p=>cods.some(k=>new RegExp('\\b'+k+'\\b').test(p.nombre)));
+    if(l.length && unico(l)) return unico(l);
+  }
+  l=ps.filter(p=>{ const pn=normTxt(p.nombre).trim();
+    return pn.length>=6 && (nN.startsWith(pn+' ') || pn.startsWith(nN+' ')); });
+  if(l.length && unico(l)) return unico(l);
+  const m=nombre.match(/([A-Za-zÁÉÍÓÚÑáéíóúñ]+)\s+arquitect[a-z]*/i);
+  if(m) return m[1]+' Arquitectos';
+  return '';
+}
+let COB_ORDEN=(()=>{ try{ return localStorage.getItem('rc.cobOrden')||'arq'; }catch(e){ return 'arq'; } })();
+
+/* ===== Resumen de lo que me deben: todos los proyectos en una sola vista =====
+   soloSinAnt=true abre directo filtrado en los que no han pagado anticipo.
+   Dentro del cuadro, «te deben en total» y «sin anticipo» funcionan como filtro.
+   «Por arquitecto» agrupa por oficina con subtotal; «por monto» es la lista plana. */
+function openResumenCobrar(a, soloSinAnt){
   const filas=[];
   a.columns.forEach(c=>{
     if(c.archived) return;
@@ -1929,67 +1978,134 @@ function openResumenCobrar(a){
     const falta=p-cob; if(falta<=0) return;
     const fechas=lista.map(x=>x.fecha).filter(Boolean).sort();
     const ult=fechas.length?fechas[fechas.length-1]:null;
-    filas.push({c,p,cob,falta,ult,anticipo:(c.meta&&c.meta.anticipo)||null});
+    const arq=arquitectoDeCol(c);
+    filas.push({c,p,cob,falta,ult,anticipo:(c.meta&&c.meta.anticipo)||null,arq,arqKey:arq?oficinaKey(arq):'_sin'});
   });
   filas.sort((x,y)=>y.falta-x.falta);
-  const T=filas.reduce((s,f)=>({p:s.p+f.p,cob:s.cob+f.cob,falta:s.falta+f.falta}),{p:0,cob:0,falta:0});
+  /* grupos por oficina: el nombre más repetido gana («Winteri Arquitectos» vs
+     «Winteri Arquitectura»); el que más debe va primero, «sin arquitecto» al final */
+  const agrupar=l=>{
+    const g=new Map();
+    l.forEach(f=>{
+      if(!g.has(f.arqKey)) g.set(f.arqKey,{key:f.arqKey,nombres:{},filas:[]});
+      const o=g.get(f.arqKey); o.filas.push(f);
+      if(f.arq) o.nombres[f.arq]=(o.nombres[f.arq]||0)+1;
+    });
+    return [...g.values()].map(o=>{
+      const ns=Object.entries(o.nombres).sort((x,y)=>y[1]-x[1]);
+      return Object.assign(o,{label:ns.length?ns[0][0]:'Sin arquitecto asignado',S:suma(o.filas)});
+    }).sort((x,y)=> (x.key==='_sin')-(y.key==='_sin') || y.S.falta-x.S.falta);
+  };
+  const suma=l=>l.reduce((s,f)=>({p:s.p+f.p,cob:s.cob+f.cob,falta:s.falta+f.falta}),{p:0,cob:0,falta:0});
+  const T=suma(filas);
   const sinAnt=filas.filter(f=>f.cob<=0);
+  let solo=!!soloSinAnt && sinAnt.length>0;
   const dias=f=>{ const d=f.ult||f.anticipo; if(!d) return null;
     return Math.max(0,Math.round((new Date(todayStr())-new Date(d))/86400000)); };
   const fCorta=d=>d? d.slice(8,10)+'-'+d.slice(5,7) : '';
 
   const ov=el('div',{class:'modal-ov',onmousedown:e=>{ if(e.target===ov) ov.remove(); }});
-  const tb=el('tbody');
-  filas.forEach(f=>{
-    const pct=Math.round(f.cob/f.p*100);
-    const d=dias(f);
-    const nota = f.cob<=0 ? 'sin anticipo'
-      : (f.ult ? 'último pago '+fCorta(f.ult)+(d!=null?' · hace '+d+'d':'') : '');
-    tb.append(el('tr',{class:f.cob<=0?'sin-ant':'',title:'Abrir la ficha del proyecto',
-        onclick:()=>{ ov.remove(); openFicha(a,f.c); }},
-      el('td',{}, f.c.name, el('span',{class:'sub',text:nota}),
-        el('div',{class:'cob-bar'}, el('i',{style:'width:'+pct+'%'}))),
-      el('td',{class:'mono',text:clp(f.p)}),
-      el('td',{class:'mono',text:clp(f.cob)}),
-      el('td',{class:'mono',text:pct+'%'}),
-      el('td',{class:'mono falta',text:clp(f.falta)})
-    ));
-  });
-  const tabla=el('table',{class:'cob-tbl'},
-    el('thead',{},el('tr',{},
-      el('th',{text:'Proyecto'}),el('th',{text:'Presupuesto'}),el('th',{text:'Pagado'}),
-      el('th',{text:'%'}),el('th',{text:'Te deben'}))),
-    tb,
-    el('tfoot',{},el('tr',{},
-      el('td',{text:filas.length+' proyectos'}),
-      el('td',{text:clp(T.p)}),el('td',{text:clp(T.cob)}),
-      el('td',{text:(T.p?Math.round(T.cob/T.p*100):0)+'%'}),
-      el('td',{class:'falta',style:'color:var(--p2,#c99148)',text:clp(T.falta)})))
-  );
+  const tit=el('h4');
+  const caja=el('div');
+  const hint=el('div',{class:'hint'});
+  const fTodos=el('div',{class:'ct-f',title:'Ver todos los proyectos con saldo pendiente',
+      onclick:()=>{ if(solo){ solo=false; pintar(); } }},
+    el('b',{style:'color:var(--p2,#c99148)',text:clp(T.falta)}),el('span',{text:'te deben en total'}));
+  const fSin=el('div',{class:sinAnt.length?'ct-f':'',
+      title:sinAnt.length?'Ver solo los proyectos que aún no pagan anticipo':'',
+      onclick:()=>{ if(!sinAnt.length) return; solo=!solo; pintar(); }},
+    el('b',{style:'color:var(--p1,#c0574a)',text:clp(sinAnt.reduce((s,f)=>s+f.falta,0))}),
+    el('span',{text:sinAnt.length+' sin anticipo'+(sinAnt.length?' ›':'')}));
+  const fPag=el('div',{},el('b',{style:'color:var(--today,#7fb2ab)',text:clp(T.cob)}),
+    el('span',{text:'ya pagado de estos'}));
+
+  const verAhora=()=> solo ? sinAnt : filas;
+  function pintar(){
+    const ver=verAhora(), V=suma(ver);
+    tit.textContent='Por cobrar · '+a.name+(solo?' · sin anticipo':'');
+    fTodos.classList.toggle('on',!solo);
+    fSin.classList.toggle('on',solo);
+    caja.innerHTML='';
+    if(!ver.length){ caja.append(el('div',{class:'hint',text:'Nadie te debe nada en esta área. 🎉'})); }
+    else {
+      const tb=el('tbody');
+      const porArq=COB_ORDEN==='arq';
+      const etiqueta=new Map(agrupar(filas).map(g=>[g.key,g.label]));
+      const fila=f=>{
+        const pct=Math.round(f.cob/f.p*100);
+        const d=dias(f);
+        const nota = (f.cob<=0 ? 'sin anticipo'
+          :(f.ult ? 'último pago '+fCorta(f.ult)+(d!=null?' · hace '+d+'d':'') : ''))
+          + (!porArq && f.arq ? ' · '+etiqueta.get(f.arqKey) : '');
+        tb.append(el('tr',{class:(f.cob<=0?'sin-ant':'')+(porArq?' en-grp':''),title:'Abrir la ficha del proyecto',
+            onclick:()=>{ ov.remove(); openFicha(a,f.c); }},
+          el('td',{}, f.c.name, el('span',{class:'sub',text:nota}),
+            el('div',{class:'cob-bar'}, el('i',{style:'width:'+pct+'%'}))),
+          el('td',{class:'mono',text:clp(f.p)}),
+          el('td',{class:'mono',text:clp(f.cob)}),
+          el('td',{class:'mono',text:pct+'%'}),
+          el('td',{class:'mono falta',text:clp(f.falta)})
+        ));
+      };
+      if(porArq) agrupar(ver).forEach(g=>{
+        const n=g.filas.length;
+        tb.append(el('tr',{class:'cob-grp',title:g.key==='_sin'
+            ? 'Proyectos sin estudio escrito ni presupuesto con cliente. Escríbelo en Trámites (línea del estudio) o en el presupuesto.'
+            : 'Subtotal de '+g.label},
+          el('td',{}, g.label, el('small',{text:n+(n===1?' proyecto':' proyectos')})),
+          el('td',{class:'mono',text:clp(g.S.p)}),
+          el('td',{class:'mono',text:clp(g.S.cob)}),
+          el('td',{class:'mono',text:(g.S.p?Math.round(g.S.cob/g.S.p*100):0)+'%'}),
+          el('td',{class:'mono falta',text:clp(g.S.falta)})));
+        g.filas.forEach(fila);
+      });
+      else ver.forEach(fila);
+      caja.append(el('div',{class:'cob-orden'}, 'Ordenar',
+        ...[['arq','Por arquitecto'],['monto','Por monto']].map(([k,txt])=>
+          el('button',{class:COB_ORDEN===k?'on':'',onclick:()=>{
+            COB_ORDEN=k; try{ localStorage.setItem('rc.cobOrden',k); }catch(e){} pintar(); }},txt))));
+      caja.append(el('table',{class:'cob-tbl'},
+        el('thead',{},el('tr',{},
+          el('th',{text:'Proyecto'}),el('th',{text:'Presupuesto'}),el('th',{text:'Pagado'}),
+          el('th',{text:'%'}),el('th',{text:'Te deben'}))),
+        tb,
+        el('tfoot',{},el('tr',{},
+          el('td',{text:ver.length+(ver.length===1?' proyecto':' proyectos')}),
+          el('td',{text:clp(V.p)}),el('td',{text:clp(V.cob)}),
+          el('td',{text:(V.p?Math.round(V.cob/V.p*100):0)+'%'}),
+          el('td',{class:'falta',style:'color:'+(solo?'var(--p1,#c0574a)':'var(--p2,#c99148)'),text:clp(V.falta)})))
+      ));
+    }
+    hint.textContent = solo
+      ? 'Proyectos aprobados donde todavía no te pagan nada. Clic en «te deben en total» para volver a ver todos, o en una fila para abrir su ficha y registrar el anticipo.'
+      : 'Solo proyectos activos con presupuesto cargado y saldo pendiente. Clic en «sin anticipo» para ver solo esos, o en una fila para abrir su ficha y registrar un pago.';
+  }
   const copiar=()=>{
-    const ancho=Math.max(...filas.map(f=>f.c.name.length),8);
-    const txt=['POR COBRAR · '+a.name+' · '+todayStr(),'']
-      .concat(filas.map(f=>f.c.name.padEnd(ancho)+'  '+clp(f.falta).padStart(12)+(f.cob<=0?'  (sin anticipo)':'')))
-      .concat(['', 'TOTAL'.padEnd(ancho)+'  '+clp(T.falta).padStart(12)]).join('\n');
+    const ver=verAhora(); if(!ver.length) return;
+    const V=suma(ver);
+    const porArq=COB_ORDEN==='arq', sang=porArq?'  ':'';
+    const ancho=Math.max(...ver.map(f=>f.c.name.length+sang.length),8);
+    const linea=f=>(sang+f.c.name).padEnd(ancho)+'  '+clp(f.falta).padStart(12)+(!solo&&f.cob<=0?'  (sin anticipo)':'');
+    const cuerpo = porArq
+      ? agrupar(ver).flatMap(g=>[g.label.toUpperCase().padEnd(ancho)+'  '+clp(g.S.falta).padStart(12)].concat(g.filas.map(linea),['']))
+      : ver.map(linea).concat(['']);
+    const txt=['POR COBRAR'+(solo?' · SIN ANTICIPO':'')+' · '+a.name+' · '+todayStr(),'']
+      .concat(cuerpo)
+      .concat(['TOTAL'.padEnd(ancho)+'  '+clp(V.falta).padStart(12)]).join('\n');
     const ok=()=>{ btn.textContent='Copiado ✓'; setTimeout(()=>btn.textContent='Copiar resumen',1500); };
     if(navigator.clipboard) navigator.clipboard.writeText(txt).then(ok,()=>{});
   };
   const btn=el('button',{onclick:copiar},'Copiar resumen');
+  pintar();
   ov.append(el('div',{class:'modal cob-modal'},
-    el('h4',{text:'Por cobrar · '+a.name}),
-    el('div',{class:'cob-tot'},
-      el('div',{},el('b',{style:'color:var(--p2,#c99148)',text:clp(T.falta)}),el('span',{text:'te deben en total'})),
-      el('div',{},el('b',{style:'color:var(--p1,#c0574a)',text:clp(sinAnt.reduce((s,f)=>s+f.falta,0))}),
-        el('span',{text:sinAnt.length+' sin anticipo'})),
-      el('div',{},el('b',{style:'color:var(--today,#7fb2ab)',text:clp(T.cob)}),
-        el('span',{text:'ya pagado de estos'}))),
-    filas.length? tabla : el('div',{class:'hint',text:'Nadie te debe nada en esta área. 🎉'}),
-    el('div',{class:'hint',text:'Solo proyectos activos con presupuesto cargado y saldo pendiente. Clic en una fila para abrir su ficha y registrar un pago.'}),
+    tit,
+    el('div',{class:'cob-tot'}, fTodos, fSin, fPag),
+    caja,
+    hint,
     el('div',{class:'m-row'}, btn, el('button',{class:'primary',onclick:()=>ov.remove()},'Cerrar'))
   ));
   document.body.append(ov);
 }
-
 function renderMain(){
   if(data.ui.view==='personal' && !soyDueno()) data.ui.view='hoy';
   const root=document.getElementById('mainContent'); root.innerHTML='';
